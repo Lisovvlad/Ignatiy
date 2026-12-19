@@ -25,8 +25,8 @@ import uvicorn
 import os
 
 # ================= НАЛАШТУВАННЯ =================
-BOT_TOKEN = os.getenv("BOT_TOKEN", "ВСТАВ_СЮДИ_ТОКЕН_ВІД_BOTFATHER")
-WEBAPP_URL = os.getenv("WEBAPP_URL", "https://твій-сервіс.onrender.com").rstrip("/")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "9294201698:AAEaYdTPFg3DTvpP3GTurCecToLpnhPoNNQ")
+WEBAPP_URL = os.getenv("WEBAPP_URL", "https://ignatiy.onrender.com").rstrip("/")
 DB_PATH = os.getenv("DB_PATH", "../ignatius.db")
 PORT = int(os.getenv("PORT", "8000"))
 
