@@ -236,7 +236,7 @@ def main_keyboard():
             [
                 KeyboardButton(
                     text="Радар Ігнатія",
-                    web_app=WebAppInfo(url=f"{WEBAPP_URL}/?v=4"),
+                    web_app=WebAppInfo(url=f"{WEBAPP_URL}/?v=5"),
                 )
             ],
             [
