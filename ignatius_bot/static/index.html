@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Радар Ігнатія</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    :root {
+      --bg: #0b0d13;
+      --panel: rgba(17, 21, 33, 0.94);
+      --border: rgba(148, 163, 184, 0.24);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #7c5cff;
+    }
+    * { box-sizing: border-box; }
+    body, html {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+    }
+    #map { height: 100%; width: 100%; }
+
+    .leaflet-container.dark-tiles .leaflet-tile-pane {
+      filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(95%) saturate(75%);
+    }
+
+    .topbar {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      z-index: 1000;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .chip {
+      pointer-events: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(10px);
+      border-radius: 12px;
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .chip.active {
+      border-color: var(--accent);
+      background: rgba(124, 92, 255, 0.25);
+    }
+
+    .panel {
+      position: fixed;
+      bottom: 12px;
+      left: 12px;
+      right: 12px;
+      z-index: 1000;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      border-radius: 18px;
+      padding: 14px 16px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .title { font-size: 15px; font-weight: 700; }
+    .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    .badge-fly { background: rgba(34, 197, 94, 0.16); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.35); }
+    .badge-sleep { background: rgba(234, 179, 8, 0.16); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.35); }
+
+    .progress-wrap {
+      margin-top: 10px;
+      height: 7px;
+      width: 100%;
+      background: rgba(148, 163, 184, 0.18);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), #38bdf8);
+      transition: width 0.4s ease;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 10px;
+      font-size: 12px;
+    }
+    .metric {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 10px;
+      padding: 7px 9px;
+    }
+    .metric span { display: block; color: var(--muted); font-size: 10px; }
+    .metric b { font-size: 13px; }
+    .event {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 13px;
+      color: #e2e8f0;
+    }
+
+    .marker {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 800;
+      color: #fff;
+      border: 2px solid #fff;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+    }
+    .marker-fly { background: var(--accent); }
+    .marker-sleep { background: #ca8a04; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="chip" id="centerBtn">Центрувати</div>
+    <div class="chip" id="themeBtn">Тема: Світла</div>
+    <div class="chip" id="pickPinBtn">Вказати точку на карті</div>
+  </div>
+
+  <div id="map"></div>
+
+  <div class="panel" id="panel">
+    <div class="row">
+      <div>
+        <div class="title" id="panelTitle">Радар Ігнатія</div>
+        <div class="sub" id="panelSub">Оновлення телеметрії...</div>
+      </div>
+      <span class="badge badge-fly" id="panelBadge">Очікування</span>
+    </div>
+    <div class="progress-wrap"><div class="progress-bar" id="progressBar"></div></div>
+    <div class="metrics">
+      <div class="metric"><span>Залишилось</span><b id="etaVal">-</b></div>
+      <div class="metric"><span>Швидкість</span><b id="speedVal">-</b></div>
+      <div class="metric"><span>Відстань</span><b id="distVal">-</b></div>
+    </div>
+    <div class="event" id="eventVal">Немає активних рейсів.</div>
+  </div>
+
+  <script>
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) {
+      tg.expand();
+      tg.ready();
+    }
+
+    const map = L.map('map', { zoomControl: true }).setView([49.84, 24.03], 6);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: 'OpenStreetMap',
+      maxZoom: 19
+    }).addTo(map);
+
+    const mapEl = document.getElementById('map');
+    const themeBtn = document.getElementById('themeBtn');
+    let darkTiles = false;
+    themeBtn.addEventListener('click', () => {
+      darkTiles = !darkTiles;
+      mapEl.classList.toggle('dark-tiles', darkTiles);
+      themeBtn.classList.toggle('active', darkTiles);
+      themeBtn.textContent = darkTiles ? 'Тема: Темна' : 'Тема: Світла';
+    });
+
+    const layerGroup = L.layerGroup().addTo(map);
+    let pickMode = false;
+    let lastBounds = null;
+    let customPin = null;
+
+    document.getElementById('centerBtn').addEventListener('click', () => {
+      if (lastBounds && lastBounds.isValid()) {
+        map.fitBounds(lastBounds, { padding: [50, 50] });
+      }
+    });
+
+    const pickBtn = document.getElementById('pickPinBtn');
+    pickBtn.addEventListener('click', () => {
+      pickMode = !pickMode;
+      pickBtn.classList.toggle('active', pickMode);
+      pickBtn.textContent = pickMode ? 'Клікни на карту...' : 'Вказати точку на карті';
+    });
+
+    map.on('click', async (e) => {
+      if (!pickMode) return;
+      const { lat, lng } = e.latlng;
+      if (customPin) map.removeLayer(customPin);
+      customPin = L.circleMarker([lat, lng], { radius: 8, color: '#0284c7', fillOpacity: 0.9 })
+        .addTo(map)
+        .bindPopup('Зберігаємо точку...')
+        .openPopup();
+
+      const tgUser = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+      const userId = tgUser ? tgUser.id : Number(prompt('Введи свій Telegram ID для тесту:') || 0);
+      if (!userId) return;
+
+      try {
+        const res = await fetch('/api/location', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            user_id: userId,
+            lat,
+            lon: lng,
+            username: tgUser ? tgUser.username : null,
+            first_name: tgUser ? tgUser.first_name : 'Тест'
+          })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          customPin.setPopupContent(`Локацію збережено: ${lat.toFixed(4)}, ${lng.toFixed(4)}`).openPopup();
+        } else {
+          customPin.setPopupContent('Не вдалося зберегти точку').openPopup();
+        }
+      } catch (err) {
+        customPin.setPopupContent('Помилка збереження точки').openPopup();
+      }
+
+      pickMode = false;
+      pickBtn.classList.remove('active');
+      pickBtn.textContent = 'Вказати точку на карті';
+    });
+
+    function makeIcon(sleeping) {
+      return L.divIcon({
+        className: '',
+        html: `<div class="marker ${sleeping ? 'marker-sleep' : 'marker-fly'}">${sleeping ? 'ZZ' : 'IG'}</div>`,
+        iconSize: [32, 32],
+        iconAnchor: [16, 16]
+      });
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch('/api/flights', { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const flights = await res.json();
+        if (!Array.isArray(flights)) return;
+
+        layerGroup.clearLayers();
+
+        const title = document.getElementById('panelTitle');
+        const sub = document.getElementById('panelSub');
+        const badge = document.getElementById('panelBadge');
+        const bar = document.getElementById('progressBar');
+        const etaVal = document.getElementById('etaVal');
+        const speedVal = document.getElementById('speedVal');
+        const distVal = document.getElementById('distVal');
+        const eventVal = document.getElementById('eventVal');
+
+        if (!flights.length) {
+          title.textContent = 'Ігнатій на базі';
+          sub.textContent = 'Активних посилок немає';
+          badge.className = 'badge badge-fly';
+          badge.textContent = 'Готовий';
+          bar.style.width = '0%';
+          etaVal.textContent = '-';
+          speedVal.textContent = '-';
+          distVal.textContent = '-';
+          eventVal.textContent = 'Надішли повідомлення в боті, щоб підняти його в повітря.';
+          lastBounds = null;
+          return;
+        }
+
+        const bounds = [];
+        flights.forEach(f => {
+          const color = f.is_sleeping ? '#eab308' : '#7c5cff';
+          L.polyline([f.start, f.end], { color, weight: 3, dashArray: '6, 8' }).addTo(layerGroup);
+          L.circleMarker(f.start, { radius: 5, color: '#22c55e', fillOpacity: 1 }).addTo(layerGroup);
+          L.circleMarker(f.end, { radius: 5, color: '#ef4444', fillOpacity: 1 }).addTo(layerGroup);
+          L.marker(f.current, { icon: makeIcon(f.is_sleeping) })
+            .addTo(layerGroup)
+            .bindPopup(`Прогрес: ${f.progress}%<br>Залишилось: ${f.eta}<br>${f.event}`);
+          bounds.push(f.start, f.end, f.current);
+        });
+        lastBounds = L.latLngBounds(bounds);
+
+        const first = flights[0];
+        title.textContent = `Рейсів у повітрі: ${flights.length}`;
+        sub.textContent = `Погода: ${first.weather}`;
+        badge.className = first.is_sleeping ? 'badge badge-sleep' : 'badge badge-fly';
+        badge.textContent = first.is_sleeping ? 'Спить' : 'У польоті';
+        bar.style.width = `${Math.min(100, Math.max(0, first.progress))}%`;
+        etaVal.textContent = first.eta;
+        speedVal.textContent = `${first.speed_kmh} км/г`;
+        distVal.textContent = `${first.distance_km} км`;
+        eventVal.textContent = first.event;
+      } catch (err) {
+        document.getElementById('panelSub').textContent = 'Помилка з\'єднання з радаром';
+      }
+    }
+
+    setTimeout(() => map.invalidateSize(), 200);
+    refresh();
+    setInterval(refresh, 3000);
+  </script>
+</body>
+</html>
