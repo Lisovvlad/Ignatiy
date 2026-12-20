@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Радар Ігнатія</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -22,6 +22,7 @@
       padding: 0;
       height: 100%;
       width: 100%;
+      overflow: hidden;
       background: var(--bg);
       color: var(--text);
       font-family: Inter, system-ui, -apple-system, sans-serif;
@@ -79,6 +80,14 @@
       align-items: center;
       gap: 10px;
     }
+    .avatar {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 2px solid var(--accent);
+      flex-shrink: 0;
+    }
     .title { font-size: 15px; font-weight: 700; }
     .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
     .badge {
@@ -131,8 +140,8 @@
     }
 
     .marker {
-      width: 32px;
-      height: 32px;
+      width: 34px;
+      height: 34px;
       border-radius: 50%;
       display: flex;
       align-items: center;
@@ -142,9 +151,16 @@
       color: #fff;
       border: 2px solid #fff;
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+      overflow: hidden;
     }
-    .marker-fly { background: var(--accent); }
-    .marker-sleep { background: #ca8a04; }
+    .marker img {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      object-fit: cover;
+    }
+    .marker-fly { background: var(--accent); border-color: var(--accent); }
+    .marker-sleep { background: #ca8a04; border-color: #eab308; }
   </style>
 </head>
 <body>
@@ -152,15 +168,19 @@
     <div class="chip" id="centerBtn">Центрувати</div>
     <div class="chip" id="themeBtn">Тема: Світла</div>
     <div class="chip" id="pickPinBtn">Вказати точку на карті</div>
+    <div class="chip" id="myGeoBtn">Моя геопозиція</div>
   </div>
 
   <div id="map"></div>
 
   <div class="panel" id="panel">
     <div class="row">
-      <div>
-        <div class="title" id="panelTitle">Радар Ігнатія</div>
-        <div class="sub" id="panelSub">Оновлення телеметрії...</div>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <img src="/static/avatar.jpg" alt="Ігнатій" class="avatar" onerror="this.style.display='none'" />
+        <div>
+          <div class="title" id="panelTitle">Радар Ігнатія</div>
+          <div class="sub" id="panelSub">Оновлення телеметрії...</div>
+        </div>
       </div>
       <span class="badge badge-fly" id="panelBadge">Очікування</span>
     </div>
@@ -175,18 +195,51 @@
 
   <script>
     const tg = window.Telegram && window.Telegram.WebApp;
+    const mapEl = document.getElementById('map');
+
+    function syncViewportHeight() {
+      const h = (tg && tg.viewportStableHeight) || (tg && tg.viewportHeight) || window.innerHeight;
+      document.documentElement.style.height = `${h}px`;
+      document.body.style.height = `${h}px`;
+      mapEl.style.height = `${h}px`;
+    }
+
     if (tg) {
       tg.expand();
       tg.ready();
+      syncViewportHeight();
+      tg.onEvent('viewportChanged', () => {
+        syncViewportHeight();
+        setTimeout(() => map.invalidateSize(), 120);
+      });
+    } else {
+      syncViewportHeight();
     }
 
     const map = L.map('map', { zoomControl: true }).setView([49.84, 24.03], 6);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+
+    const osmTiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: 'OpenStreetMap',
       maxZoom: 19
-    }).addTo(map);
+    });
+    const cartoTiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+      attribution: 'CartoDB',
+      maxZoom: 19
+    });
 
-    const mapEl = document.getElementById('map');
+    let usingFallbackTiles = false;
+    let tileErrors = 0;
+
+    osmTiles.on('tileerror', () => {
+      tileErrors += 1;
+      if (!usingFallbackTiles && tileErrors >= 4) {
+        usingFallbackTiles = true;
+        map.removeLayer(osmTiles);
+        cartoTiles.addTo(map);
+      }
+    });
+    osmTiles.addTo(map);
+
     const themeBtn = document.getElementById('themeBtn');
     let darkTiles = false;
     themeBtn.addEventListener('click', () => {
@@ -201,6 +254,47 @@
     let lastBounds = null;
     let customPin = null;
 
+    function getUserId() {
+      const tgUser = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+      if (tgUser && tgUser.id) return { id: tgUser.id, user: tgUser };
+      const raw = Number(prompt('Введи свій Telegram ID для тесту:') || 0);
+      return raw ? { id: raw, user: null } : null;
+    }
+
+    async function saveLocation(lat, lon, labelText) {
+      const info = getUserId();
+      if (!info) return;
+
+      if (customPin) map.removeLayer(customPin);
+      customPin = L.circleMarker([lat, lon], { radius: 8, color: '#0284c7', fillOpacity: 0.9 })
+        .addTo(map)
+        .bindPopup('Зберігаємо точку...')
+        .openPopup();
+
+      try {
+        const res = await fetch('/api/location', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            user_id: info.id,
+            lat,
+            lon,
+            username: info.user ? info.user.username : null,
+            first_name: info.user ? info.user.first_name : 'Тест'
+          })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          customPin.setPopupContent(`${labelText || 'Локацію збережено'}: ${lat.toFixed(4)}, ${lon.toFixed(4)}`).openPopup();
+          map.setView([lat, lon], Math.max(map.getZoom(), 12));
+        } else {
+          customPin.setPopupContent('Не вдалося зберегти точку').openPopup();
+        }
+      } catch (err) {
+        customPin.setPopupContent('Помилка збереження точки').openPopup();
+      }
+    }
+
     document.getElementById('centerBtn').addEventListener('click', () => {
       if (lastBounds && lastBounds.isValid()) {
         map.fitBounds(lastBounds, { padding: [50, 50] });
@@ -214,41 +308,22 @@
       pickBtn.textContent = pickMode ? 'Клікни на карту...' : 'Вказати точку на карті';
     });
 
+    document.getElementById('myGeoBtn').addEventListener('click', () => {
+      if (!navigator.geolocation) {
+        alert('Геолокація не підтримується цим браузером.');
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => saveLocation(pos.coords.latitude, pos.coords.longitude, 'Геолокацію збережено'),
+        () => alert('Не вдалося отримати геопозицію. Перевірте дозволи.'),
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    });
+
     map.on('click', async (e) => {
       if (!pickMode) return;
       const { lat, lng } = e.latlng;
-      if (customPin) map.removeLayer(customPin);
-      customPin = L.circleMarker([lat, lng], { radius: 8, color: '#0284c7', fillOpacity: 0.9 })
-        .addTo(map)
-        .bindPopup('Зберігаємо точку...')
-        .openPopup();
-
-      const tgUser = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
-      const userId = tgUser ? tgUser.id : Number(prompt('Введи свій Telegram ID для тесту:') || 0);
-      if (!userId) return;
-
-      try {
-        const res = await fetch('/api/location', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            user_id: userId,
-            lat,
-            lon: lng,
-            username: tgUser ? tgUser.username : null,
-            first_name: tgUser ? tgUser.first_name : 'Тест'
-          })
-        });
-        const data = await res.json();
-        if (data.ok) {
-          customPin.setPopupContent(`Локацію збережено: ${lat.toFixed(4)}, ${lng.toFixed(4)}`).openPopup();
-        } else {
-          customPin.setPopupContent('Не вдалося зберегти точку').openPopup();
-        }
-      } catch (err) {
-        customPin.setPopupContent('Помилка збереження точки').openPopup();
-      }
-
+      await saveLocation(lat, lng, 'Локацію збережено');
       pickMode = false;
       pickBtn.classList.remove('active');
       pickBtn.textContent = 'Вказати точку на карті';
@@ -257,9 +332,11 @@
     function makeIcon(sleeping) {
       return L.divIcon({
         className: '',
-        html: `<div class="marker ${sleeping ? 'marker-sleep' : 'marker-fly'}">${sleeping ? 'ZZ' : 'IG'}</div>`,
-        iconSize: [32, 32],
-        iconAnchor: [16, 16]
+        html: `<div class="marker ${sleeping ? 'marker-sleep' : 'marker-fly'}">
+                 <img src="/static/avatar.jpg" alt="IG" onerror="this.remove();this.parentElement.textContent='${sleeping ? 'ZZ' : 'IG'}'" />
+               </div>`,
+        iconSize: [34, 34],
+        iconAnchor: [17, 17]
       });
     }
 
@@ -319,11 +396,12 @@
         distVal.textContent = `${first.distance_km} км`;
         eventVal.textContent = first.event;
       } catch (err) {
-        document.getElementById('panelSub').textContent = 'Помилка з\'єднання з радаром';
+        document.getElementById('panelSub').textContent = "Помилка з'єднання з радаром";
       }
     }
 
     setTimeout(() => map.invalidateSize(), 200);
+    setTimeout(() => map.invalidateSize(), 800);
     refresh();
     setInterval(refresh, 3000);
   </script>
