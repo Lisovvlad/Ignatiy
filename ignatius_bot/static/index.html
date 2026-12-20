@@ -79,14 +79,6 @@
       align-items: center;
       gap: 10px;
     }
-    .avatar {
-      width: 40px;
-      height: 40px;
-      border-radius: 50%;
-      object-fit: cover;
-      border: 2px solid var(--accent);
-      flex-shrink: 0;
-    }
     .title { font-size: 15px; font-weight: 700; }
     .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
     .badge {
@@ -139,8 +131,8 @@
     }
 
     .marker {
-      width: 34px;
-      height: 34px;
+      width: 32px;
+      height: 32px;
       border-radius: 50%;
       display: flex;
       align-items: center;
@@ -150,16 +142,9 @@
       color: #fff;
       border: 2px solid #fff;
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
-      overflow: hidden;
     }
-    .marker img {
-      width: 100%;
-      height: 100%;
-      border-radius: 50%;
-      object-fit: cover;
-    }
-    .marker-fly { background: var(--accent); border-color: var(--accent); }
-    .marker-sleep { background: #ca8a04; border-color: #eab308; }
+    .marker-fly { background: var(--accent); }
+    .marker-sleep { background: #ca8a04; }
   </style>
 </head>
 <body>
@@ -173,12 +158,9 @@
 
   <div class="panel" id="panel">
     <div class="row">
-      <div style="display:flex; align-items:center; gap:10px;">
-        <img src="avatar.jpg" alt="Ігнатій" class="avatar" />
-        <div>
-          <div class="title" id="panelTitle">Радар Ігнатія</div>
-          <div class="sub" id="panelSub">Оновлення телеметрії...</div>
-        </div>
+      <div>
+        <div class="title" id="panelTitle">Радар Ігнатія</div>
+        <div class="sub" id="panelSub">Оновлення телеметрії...</div>
       </div>
       <span class="badge badge-fly" id="panelBadge">Очікування</span>
     </div>
@@ -275,11 +257,9 @@
     function makeIcon(sleeping) {
       return L.divIcon({
         className: '',
-        html: `<div class="marker ${sleeping ? 'marker-sleep' : 'marker-fly'}">
-                 <img src="/static/avatar.jpg" alt="IG" />
-               </div>`,
-        iconSize: [34, 34],
-        iconAnchor: [17, 17]
+        html: `<div class="marker ${sleeping ? 'marker-sleep' : 'marker-fly'}">${sleeping ? 'ZZ' : 'IG'}</div>`,
+        iconSize: [32, 32],
+        iconAnchor: [16, 16]
       });
     }
 
@@ -339,7 +319,7 @@
         distVal.textContent = `${first.distance_km} км`;
         eventVal.textContent = first.event;
       } catch (err) {
-        document.getElementById('panelSub').textContent = 'Помилка з'єднання з радаром';
+        document.getElementById('panelSub').textContent = 'Помилка з\'єднання з радаром';
       }
     }
 
