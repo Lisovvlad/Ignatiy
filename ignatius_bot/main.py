@@ -36,6 +36,7 @@ SLEEP_END_HOUR = 6             # Кінець сну (06:00)
 SLEEP_CHECK_ENABLED = True     # False для тесту вночі
 REST_DURATION_SEC = 1800       # Відпочинок після доставки (сек)
 TICK_SECONDS = 5
+WEATHER_UPDATE_INTERVAL = 300  # Оновлювати погоду в польоті раз на 5 хв
 # ================================================
 
 bot = Bot(token=BOT_TOKEN)
@@ -189,23 +190,27 @@ async def get_weather_modifier(lat: float, lon: float, has_raincoat: bool = Fals
 
                 is_raining = rain > 0.5
                 speed = BASE_SPEED_KMH
-                parts = [f"{temp} C, вітер {wind} км/год"]
+                parts = [f"{temp}°C, вітер {wind} км/год"]
 
+                if temp < 0:
+                    speed *= 0.85
+                    parts.append("мороз (-15%)")
                 if is_raining:
                     if has_raincoat:
-                        parts.append("дощ (захищено плащем)")
+                        parts.append("опади (захищено плащем)")
                     else:
                         speed *= 0.65
-                        parts.append("дощ (-35% швидкості)")
+                        parts.append("опади (-35% швидкості)")
                 if wind > 25:
                     speed *= 0.75
-                    parts.append("сильний вітер")
+                    parts.append("сильний вітер (-25%)")
                 elif wind < 8:
                     speed *= 1.1
                     parts.append("штиль (+10%)")
 
                 return max(15.0, round(speed, 1)), ", ".join(parts), int(is_raining)
-    except Exception:
+    except Exception as e:
+        print("Помилка погоди:", e)
         return BASE_SPEED_KMH, "погода невідома", 0
 
 
@@ -236,7 +241,7 @@ def main_keyboard():
             [
                 KeyboardButton(
                     text="Радар Ігнатія",
-                    web_app=WebAppInfo(url=f"{WEBAPP_URL}/?v=5"),
+                    web_app=WebAppInfo(url=f"{WEBAPP_URL}/?v=4"),
                 )
             ],
             [
@@ -278,14 +283,26 @@ async def cmd_start(message: types.Message):
         )
         await db.commit()
 
-    await message.answer(
+    caption = (
         "<b>Голубина пошта «Ігнатій»</b>\n\n"
         "Повідомлення і фото летять за реальною відстанню, погодою та режимом сну.\n"
         "1. Натисни <b>Оновити локацію</b> або обери точку на карті в <b>Радарі Ігнатія</b>.\n"
-        "2. Натисни <b>Відправити Ігнатія</b> і обери отримувача кнопкою.",
-        reply_markup=main_keyboard(),
-        parse_mode="HTML",
+        "2. Натисни <b>Відправити Ігнатія</b> і обери отримувача кнопкою."
     )
+    avatar_path = "static/avatar.jpg"
+    if os.path.exists(avatar_path):
+        await message.answer_photo(
+            photo=types.FSInputFile(avatar_path),
+            caption=caption,
+            reply_markup=main_keyboard(),
+            parse_mode="HTML",
+        )
+    else:
+        await message.answer(
+            caption,
+            reply_markup=main_keyboard(),
+            parse_mode="HTML",
+        )
 
 
 @dp.message(F.location)
@@ -581,15 +598,20 @@ async def delivery_worker():
         async with aiosqlite.connect(DB_PATH) as db:
             cur = await db.execute(
                 """
-                SELECT id, sender_id, receiver_id, text, photo_file_id, distance_km,
-                       speed_kmh, has_night_buff, arrival_time, last_tick
+                SELECT id, sender_id, receiver_id, text, photo_file_id,
+                       start_lat, start_lon, end_lat, end_lon, distance_km,
+                       speed_kmh, has_night_buff, start_time, arrival_time, last_tick
                 FROM deliveries
                 WHERE status = 'flying'
                 """
             )
             flights = await cur.fetchall()
 
-            for d_id, s_id, r_id, text, photo_id, dist_km, speed, has_night, arr, last_tick in flights:
+            for (
+                d_id, s_id, r_id, text, photo_id,
+                s_lat, s_lon, e_lat, e_lon, dist_km,
+                speed, has_night, st, arr, last_tick
+            ) in flights:
                 elapsed = max(0.0, now - (last_tick or now))
                 sleeping_now = int(is_night_hour(now) and not has_night)
 
@@ -601,19 +623,35 @@ async def delivery_worker():
                     )
                     continue
 
+                weather_sql = ""
+                weather_params = []
+                if int(now // WEATHER_UPDATE_INTERVAL) != int((last_tick or 0) // WEATHER_UPDATE_INTERVAL):
+                    total = max(1.0, arr - st)
+                    progress = min(1.0, max(0.0, (now - st) / total))
+                    cur_lat = s_lat + (e_lat - s_lat) * progress
+                    cur_lon = s_lon + (e_lon - s_lon) * progress
+
+                    new_speed, new_weather, new_rain = await get_weather_modifier(cur_lat, cur_lon, False)
+                    remaining_km = dist_km * (1.0 - progress)
+                    if remaining_km > 0.1:
+                        arr = now + (remaining_km / new_speed) * 3600
+                    speed = new_speed
+                    weather_sql = ", speed_kmh = ?, weather_desc = ?, is_raining = ?, arrival_time = ?"
+                    weather_params = [speed, new_weather, new_rain, arr]
+
                 event_sql = ""
-                params = [now, sleeping_now, d_id]
+                event_params = []
                 if random.random() < 0.15:
                     ev_text, mult, delay_sec = random.choice(EVENT_POOL)
                     speed = max(15.0, round(speed * mult, 1))
                     if delay_sec:
                         arr += delay_sec
                     event_sql = ", speed_kmh = ?, arrival_time = ?, last_event = ?"
-                    params = [now, sleeping_now, speed, arr, ev_text, d_id]
+                    event_params = [speed, arr, ev_text]
 
                 await db.execute(
-                    f"UPDATE deliveries SET last_tick = ?, is_sleeping = ?{event_sql} WHERE id = ?",
-                    params,
+                    f"UPDATE deliveries SET last_tick = ?, is_sleeping = ?{weather_sql}{event_sql} WHERE id = ?",
+                    [now, sleeping_now, *weather_params, *event_params, d_id],
                 )
 
                 if now >= arr:
